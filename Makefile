@@ -18,6 +18,7 @@ help:
 		'make demo STAGE=awgn   Run the G3 AWGN detection sweep' \
 		'make demo STAGE=channel   Run the G4 UAV channel checks' \
 		'make demo STAGE=a1   Run the G5 coarse CFO acquisition checks' \
+		'make demo STAGE=a2   Run the G6 fine CFO and C3 acceptance checks' \
 		'PYTHON_BOOTSTRAP defaults to python3.12 and must be CPython 3.12.3.'
 
 setup:

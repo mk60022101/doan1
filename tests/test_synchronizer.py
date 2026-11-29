@@ -1,4 +1,4 @@
-"""Noiseless waveform acquisition checks for the A0 receiver."""
+"""Noiseless waveform acquisition and baseline rejection checks."""
 
 import numpy as np
 import pytest
@@ -6,8 +6,9 @@ import pytest
 from nr_sync import ofdm, synchronizer
 
 
-@pytest.mark.parametrize("scs_hz", [15_000, 30_000, 60_000])
-def test_a0_recovers_all_fields_on_36_noiseless_bursts_per_scs(scs_hz):
+@pytest.mark.parametrize("scs_hz", ofdm.SCS_VALUES_HZ)
+@pytest.mark.parametrize("detect", [synchronizer.detect_a0, synchronizer.detect_a1, synchronizer.detect_a2])
+def test_c3_recovers_all_fields_on_36_noiseless_bursts_per_scs(scs_hz, detect):
     rng = np.random.default_rng(scs_hz)
     config = synchronizer.A0Config(scs_hz=scs_hz)
     offsets = [0, 511, *rng.integers(0, 512, size=34)]
@@ -16,12 +17,12 @@ def test_a0_recovers_all_fields_on_36_noiseless_bursts_per_scs(scs_hz):
         waveform = ofdm.ofdm_modulate(ofdm.create_ssb_grid(nid1, nid2), 512, 36)
         capture = np.pad(waveform, (offset, 511 - offset))
         capture *= np.exp(1j * rng.uniform(-np.pi, np.pi))
-        result = synchronizer.detect_a0(capture, config)
+        result = detect(capture, config)
         assert result.pss_accepted and result.sss_accepted
         assert (result.timing, result.nid2, result.nid1, result.pci) == (
             offset + 36, nid2, nid1, 3 * nid1 + nid2,
         )
-        assert result.applied_cfo_hz == 0
+        assert result.applied_cfo_hz == pytest.approx(0, abs=1e-8)
 
 
 def test_a0_rejects_silence_and_does_not_accept_sss_in_pss_only_burst():

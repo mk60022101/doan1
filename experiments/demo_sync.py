@@ -1,4 +1,4 @@
-"""Demos for OFDM, noiseless A0, AWGN, the UAV channel, and A1."""
+"""Demos for OFDM, AWGN, the UAV channel, and A0–A2 synchronization."""
 
 import argparse
 import csv
@@ -13,7 +13,7 @@ import yaml
 
 from nr_sync import channel, ofdm, sequences
 from nr_sync.channel import add_awgn
-from nr_sync.synchronizer import A0Config, detect_a0, detect_a1
+from nr_sync.synchronizer import A0Config, detect_a0, detect_a1, detect_a2
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -316,14 +316,89 @@ def _write_a1_report(args):
     print(f"G5 passed | {len(rows)}/{len(rows)} exact timing and PCI with CFO within half a grid step")
 
 
+def _sync_checks(result, nid1, nid2, timing, pci):
+    return dict(pss=result.nid2 == nid2, sss=result.nid1 == nid1,
+                pci=result.pci == pci, timing=result.timing == timing)
+
+
+def _measure_c3(config):
+    # Recreate the noiseless C3 test fixture, including both search boundaries.
+    rng = np.random.default_rng(config.scs_hz)
+    starts = [0, 511, *rng.integers(0, 512, size=34)]
+    schemes = dict(a0=detect_a0, a1=detect_a1, a2=detect_a2)
+    counts = {name: dict(pss=0, sss=0, pci=0, timing=0, all_fields=0) for name in schemes}
+    for start in starts:
+        nid1, nid2 = int(rng.integers(336)), int(rng.integers(3))
+        capture = _capture(nid1, nid2, start, rng.uniform(-np.pi, np.pi), config)
+        timing, pci = start + ofdm.CP_LENGTH, sequences.pci_from_ids(nid1, nid2)
+        for name, detect in schemes.items():
+            checks = _sync_checks(detect(capture, config), nid1, nid2, timing, pci)
+            counts[name]["all_fields"] += all(checks.values())
+            for field, correct in checks.items():
+                counts[name][field] += int(correct)
+    return dict(scs_hz=config.scs_hz, seed=config.scs_hz, trials=len(starts), correct=counts)
+
+
+def _measure_a2_cfo(scs_hz, rng):
+    config = A0Config(scs_hz=scs_hz, max_abs_cfo_hz=scs_hz)
+    sample_rate_hz = ofdm.sample_rate_hz(scs_hz)
+    for offset in (0, 0.5, -0.5, 0.625, -0.625, 0.375, -0.375):
+        nid1, nid2, start, phase = _truth(rng, config)
+        timing, pci = start + ofdm.CP_LENGTH, sequences.pci_from_ids(nid1, nid2)
+        injected_hz = offset * scs_hz
+        received = channel.apply_cfo(_capture(nid1, nid2, start, phase, config), injected_hz, sample_rate_hz)
+        a1, a2 = detect_a1(received, config), detect_a2(received, config)
+        a1_error = a1.applied_cfo_hz - injected_hz
+        a2_error = a2.applied_cfo_hz - injected_hz
+        off_grid = offset * 2 != round(offset * 2)
+        passed = (
+            all(_sync_checks(a2, nid1, nid2, timing, pci).values())
+            and a2.coarse_cfo_hz == a1.coarse_cfo_hz
+            and a2.residual_cfo_hz is not None
+            and abs(a2_error) <= 1e-8
+            and (not off_grid or abs(a2_error) < abs(a1_error))
+        )
+        yield dict(
+            scs_hz=scs_hz, injected_cfo_hz=injected_hz, off_grid=off_grid,
+            nid1=nid1, nid2=nid2, timing=timing, pci=pci, phase_rad=phase,
+            a1=asdict(a1), a2=asdict(a2), a1_error_hz=a1_error, a2_error_hz=a2_error, passed=passed,
+        )
+
+
+def _write_a2_report(args):
+    rng = np.random.default_rng(args.seed)
+    c3_rows = [_measure_c3(A0Config(scs_hz=scs_hz)) for scs_hz in ofdm.SCS_VALUES_HZ]
+    cfo_rows = [row for scs_hz in ofdm.SCS_VALUES_HZ for row in _measure_a2_cfo(scs_hz, rng)]
+    c3_passed = all(
+        counts["all_fields"] == row["trials"] for row in c3_rows for counts in row["correct"].values()
+    )
+    g6_passed = c3_passed and all(row["passed"] for row in cfo_rows)
+    _write_json(args.output_dir / "g6_a2.json", dict(
+        cfo_seed=args.seed, c3_passed=c3_passed, g6_passed=g6_passed, c3_by_scs=c3_rows, cfo_cases=cfo_rows,
+    ))
+    for row in c3_rows:
+        counts = ", ".join(
+            f"{name.upper()} {count['all_fields']}/{row['trials']}" for name, count in row["correct"].items()
+        )
+        print(f"C3 | {row['scs_hz'] / 1000:g} kHz SCS | {counts} exact timing, PSS, SSS and PCI")
+    for row in cfo_rows:
+        print(
+            f"{row['scs_hz'] / 1000:g} kHz SCS | CFO {row['injected_cfo_hz']:+.1f} Hz | "
+            f"A1 error {row['a1_error_hz']:+.3f} Hz | A2 error {row['a2_error_hz']:+.3e} Hz"
+        )
+    if not g6_passed:
+        raise RuntimeError("G6 did not meet the C3 or CFO refinement acceptance checks")
+    print("G6 passed | 108/108 exact bursts per receiver and 21/21 A2 CFO cases")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("ofdm", "awgn", "channel", "a1"))
+    parser.add_argument("stage", choices=("ofdm", "awgn", "channel", "a1", "a2"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--seed", type=int, default=20261129)
     parser.add_argument(
         "--scs-hz", type=int, choices=ofdm.SCS_VALUES_HZ,
-        help="subcarrier spacing (default: 15000 for A1, 30000 otherwise)",
+        help="subcarrier spacing for A1, channel and AWGN demos (Hz)",
     )
     parser.add_argument("--calibration-trials", type=int, default=20_000)
     parser.add_argument("--trials", type=int, default=1000)
@@ -334,10 +409,13 @@ def main():
     if not np.all(np.isfinite(args.snr_db)) or len(set(args.snr_db)) != len(args.snr_db):
         parser.error("SNR points must be finite and distinct")
 
+    if args.stage == "a2" and args.scs_hz is not None:
+        parser.error("the A2 acceptance demo always runs all three subcarrier spacings")
     if args.scs_hz is None:
         args.scs_hz = 15_000 if args.stage == "a1" else 30_000
     if args.output_dir is None:
-        args.output_dir = Path({"channel": "results/g4", "a1": "results/g5"}.get(args.stage, "results/g3"))
+        stage_dirs = {"channel": "results/g4", "a1": "results/g5", "a2": "results/g6"}
+        args.output_dir = Path(stage_dirs.get(args.stage, "results/g3"))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if args.stage == "ofdm":
         _write_ofdm_report(args.output_dir, args.seed)
@@ -345,6 +423,8 @@ def main():
         _write_channel_report(args)
     elif args.stage == "a1":
         _write_a1_report(args)
+    elif args.stage == "a2":
+        _write_a2_report(args)
     else:
         _write_awgn_report(args)
     print(f"Evidence written to {args.output_dir}")

@@ -16,7 +16,7 @@ _SSS_OFFSET = (ofdm.SSS_SYMBOL - ofdm.PSS_SYMBOL) * (ofdm.N_FFT + ofdm.CP_LENGTH
 
 @dataclass(frozen=True)
 class A0Config:
-    """Shared search limits and normalized detection thresholds for A0 and A1."""
+    """Shared search limits and normalized detection thresholds for A0, A1, and A2."""
 
     scs_hz: int = 30_000
     max_burst_start: int = 511
@@ -54,6 +54,7 @@ class A0Result:
     pci: int | None = None
     applied_cfo_hz: float = 0.0
     coarse_cfo_hz: float | None = None
+    residual_cfo_hz: float | None = None
 
     @property
     def pss_accepted(self) -> bool:
@@ -115,17 +116,24 @@ def _prepare_capture(waveform, config: A0Config) -> tuple[np.ndarray, slice]:
     return waveform, slice(cp_length, pss_stop)
 
 
-def _detect_pss_sss(waveform: np.ndarray, config: A0Config, pss_window: slice) -> A0Result:
+def _detect_pss(waveform: np.ndarray, config: A0Config, pss_window: slice) -> A0Result:
     offset, nid2, pss_score = _search_pss(waveform[pss_window])
     timing = pss_window.start + offset
-    if pss_score < config.pss_threshold:
-        return A0Result(timing, pss_score)
+    return A0Result(timing, pss_score, nid2=nid2 if pss_score >= config.pss_threshold else None)
 
-    sss_start = timing + _SSS_OFFSET
-    nid1, sss_score = _search_sss(waveform[sss_start:sss_start + ofdm.N_FFT], nid2)
+
+def _detect_sss(waveform: np.ndarray, config: A0Config, pss: A0Result) -> A0Result:
+    if pss.nid2 is None:
+        return pss
+    sss_start = pss.timing + _SSS_OFFSET
+    nid1, sss_score = _search_sss(waveform[sss_start:sss_start + ofdm.N_FFT], pss.nid2)
     if sss_score < config.sss_threshold:
-        return A0Result(timing, pss_score, sss_score, nid2)
-    return A0Result(timing, pss_score, sss_score, nid2, nid1, sequences.pci_from_ids(nid1, nid2))
+        return replace(pss, sss_score=sss_score)
+    return replace(pss, sss_score=sss_score, nid1=nid1, pci=sequences.pci_from_ids(nid1, pss.nid2))
+
+
+def _detect_pss_sss(waveform: np.ndarray, config: A0Config, pss_window: slice) -> A0Result:
+    return _detect_sss(waveform, config, _detect_pss(waveform, config, pss_window))
 
 
 def detect_a0(waveform, config: A0Config) -> A0Result:
@@ -161,6 +169,37 @@ def detect_a1(waveform, config: A0Config) -> A0Result:
     return replace(result, applied_cfo_hz=estimate_hz, coarse_cfo_hz=estimate_hz)
 
 
-def detect_a2(waveform, config):
-    """Estimate timing and PCI using the A2 procedure."""
-    raise NotImplementedError
+def _estimate_residual_cfo(capture: np.ndarray, timing: int, scs_hz: int) -> float | None:
+    cp_length, n_fft = ofdm.CP_LENGTH, ofdm.N_FFT
+    correlation = 0j
+    for useful_start in (timing, timing + _SSS_OFFSET):
+        prefix_start = useful_start - cp_length
+        if prefix_start < 0 or useful_start + n_fft > capture.size:
+            continue
+        prefix_start += cp_length // 4
+        prefix = capture[prefix_start:useful_start]
+        tail = capture[prefix_start + n_fft:useful_start + n_fft]
+        # The later tail advances by a signed phase over one FFT period.
+        correlation += np.vdot(prefix, tail)
+    if correlation == 0 or not np.isfinite(correlation):
+        return None
+    return float(np.angle(correlation) * scs_hz / (2 * np.pi))
+
+
+def detect_a2(waveform, config: A0Config) -> A0Result:
+    """Refine the signed coarse CFO with timed cyclic-prefix correlation."""
+    capture, pss_window = _prepare_capture(waveform, config)
+    sample_rate_hz = ofdm.sample_rate_hz(config.scs_hz)
+    coarse_hz = _estimate_coarse_cfo(capture[pss_window], config, sample_rate_hz)
+    compensated = channel.apply_cfo(capture, -coarse_hz, sample_rate_hz)
+    pss = _detect_pss(compensated, config, pss_window)
+    residual_hz = (
+        _estimate_residual_cfo(compensated, pss.timing, config.scs_hz) if pss.pss_accepted else None
+    )
+    applied_hz = coarse_hz
+    if residual_hz is not None:
+        applied_hz += residual_hz
+        compensated = channel.apply_cfo(capture, -applied_hz, sample_rate_hz)
+        pss = _detect_pss(compensated, config, pss_window)
+    result = _detect_sss(compensated, config, pss)
+    return replace(result, applied_cfo_hz=applied_hz, coarse_cfo_hz=coarse_hz, residual_cfo_hz=residual_hz)

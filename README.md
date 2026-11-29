@@ -4,24 +4,54 @@ Repository mô phỏng và kiểm thử bài toán đồng bộ hóa tín hiệu
 được tổ chức theo kiến trúc `src`, có môi trường Python riêng, test tự động và
 cấu hình cho các thí nghiệm quét tham số.
 
-## Trạng thái các cổng
+## Tiến độ theo sprint
+
+**Hiện tại ở Sprint 2.** Đã hợp nhất phần triển khai của **5/8 cổng (G1–G5)**
+vào `main` trên GitHub. Phần đo Pd/RMSE sơ bộ của G5 còn mở. [PR #6](https://github.com/mk60022101/doan1/pull/6)
+
+**G6/C3 đã đạt kiểm tra cục bộ** trên `feat/08-a2` và đang chờ hợp nhất.
+Sau khi G6 hợp nhất, bước tiếp theo là `feat/09-metrics` cho Sprint 3.
+
+### Sprint 1 · Nền tảng mô phỏng (3/3, hoàn thành)
 
 - [x] **G1. Môi trường mô phỏng.** Python 3.12.3, bộ phụ thuộc đã khóa và các
   lệnh Make đã hợp nhất vào `main`. [PR #2](https://github.com/mk60022101/doan1/pull/2)
 - [x] **G2/C1. Sinh chuỗi và ánh xạ PCI.** Đã đối chiếu cả 3 chuỗi PSS và 1.008
   chuỗi SSS (336 chuỗi cho mỗi `N_ID^2`) với TS 38.211 V17.8.0. Kiểm thử xác
   nhận 6 fingerprint cố định, các tính chất tương quan và toàn bộ 1.008 PCI.
-- [x] **G3/C2. OFDM và AWGN.** Đã kiểm tra vòng lặp OFDM tại SCS 15, 30 và
-  60 kHz và đo đường cong phát hiện A0 trong AWGN với CFO bằng 0.
-- [x] **G4/C4. Kênh UAV.** Đã kiểm tra trễ TDL-A, dấu Doppler và CFO.
-  Sai số Doppler đo từ pha trong thử nghiệm một đường truyền dưới 1%.
-- [x] **G5. Bộ thu A0 và A1.** A1 khôi phục đúng timing và PCI trong cả 5
-  ca kiểm tra CFO ở SCS 15 kHz.
-- [ ] **G6/C3. Bộ thu A2 và đồng bộ noiseless.**
-  A0 khôi phục đúng PSS, SSS, PCI và timing trong 108/108 lần thử trên waveform
-  tại ba SCS. Kiểm tra chung A0/A1/A2 và đo đóng góp của từng bước bù CFO ở G6.
+  Đối chiếu độc lập lần nữa khớp cả 1.008 vector SSS tham chiếu và 3
+  fingerprint SSS.
+- [x] **G3/C2. OFDM và AWGN.** Đã hợp nhất vào `main`. [PR #4](https://github.com/mk60022101/doan1/pull/4)
+  - [x] Vòng lặp OFDM tại SCS 15, 30 và 60 kHz có sai số tương đối tối đa
+    `2.84e-16`, dưới ngưỡng `1e-10`.
+  - [x] Đã đo đường cong phát hiện A0 trong AWGN tại SCS 30 kHz và CFO 0 Hz
+    với 1.000 lần thử mỗi điểm SNR. Sai lệch SNR đo được tối đa 0,005 dB.
+  - [x] Checkout sạch vượt qua 29 kiểm thử, lint và các demo G2/G3.
+
+### Sprint 2 · Kênh UAV và đồng bộ (2/3 phần triển khai đã hợp nhất)
+
+- [x] **G4/C4. Kênh UAV.** Đã hợp nhất vào `main`. [PR #5](https://github.com/mk60022101/doan1/pull/5)
+  - [x] TDL-A 100 ns cho trễ tối đa 7, 15 và 30 mẫu tại SCS 15, 30 và 60 kHz.
+  - [x] Đã kiểm tra dấu Doppler và CFO. Sai số Doppler tương đối tối đa đo từ
+    pha trong thử nghiệm một đường truyền là `7.073e-13`, dưới ngưỡng 1%.
+  - [x] 46 kiểm thử, lint và các demo G2–G4 đều đạt.
+- [x] **G5. Bộ thu A0 và A1.** Đã hợp nhất bù CFO thô cho A1 vào `main`. [PR #6](https://github.com/mk60022101/doan1/pull/6)
+  - [x] 62 kiểm thử và lint đều đạt. Demo A1 (`make demo STAGE=a1`) khôi
+    phục đúng timing và PCI trong 5/5 ca không nhiễu tại SCS mặc định 15 kHz.
+    Các lần chạy với SCS 30 và 60 kHz cũng đạt 5/5 ca.
+  - [ ] Đo sơ bộ xác suất phát hiện (Pd) và RMSE cho A0 và A1.
+- [ ] **G6/C3. Bộ thu A2 và đồng bộ noiseless.** Đã kiểm tra cục bộ, chờ hợp nhất.
+  - [x] A0, A1 và A2 mỗi bộ thu khôi phục đúng PSS, SSS, PCI và timing trong
+    108/108 lần thử không nhiễu, gồm 36 lần tại mỗi SCS 15, 30 và 60 kHz.
+  - [x] A2 đạt 21/21 ca CFO không nhiễu và giảm sai số trong cả 12 ca lệch lưới.
+
+### Sprint 3 · Đánh giá Monte Carlo (0/1, chưa bắt đầu)
+
 - [ ] **G7. Mô phỏng Monte Carlo.** Hoàn thiện các chỉ số, chạy sweep và tái
   tạo hình từ kết quả.
+
+### Sprint 4 · Báo cáo và nghiệm thu (0/1, chưa bắt đầu)
+
 - [ ] **G8. Báo cáo, slide và demo.** Kiểm tra khả năng tái lập độc lập và
   hoàn thiện tài liệu nghiệm thu.
 
@@ -177,6 +207,17 @@ khoảng ±17,99 kHz (3,5 GHz) và ±143,89 kHz (28 GHz).
 `results/g5/g5_a1.json` ghi seed, CFO đưa vào và ước lượng, timing và PCI
 của từng bộ thu. Demo yêu cầu A1 khôi phục đúng timing và PCI với sai số CFO
 không quá nửa bước lưới.
+
+## Demo bù CFO tinh G6
+
+```bash
+make demo STAGE=a2
+```
+
+Demo ghi số lần khôi phục chính xác của từng bộ thu và sai số CFO theo Hz
+cho từng ca vào `results/g6/g6_a2.json`. Trong các ca lệch lưới không nhiễu,
+sai số tuyệt đối của A1 lần lượt là 1.875, 3.750 và 7.500 Hz tại SCS 15, 30
+và 60 kHz. Sai số đo được của A2 là 0 Hz trong các ca này.
 
 ## Chạy notebook
 
