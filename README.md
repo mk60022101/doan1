@@ -15,8 +15,8 @@ cấu hình cho các thí nghiệm quét tham số.
 - Tổ chức kiểm thử trong `tests`.
 - Tổ chức thí nghiệm và cấu hình chạy hàng loạt trong `experiments`.
 - Tạo môi trường ảo `.venv`.
-- Khai báo NumPy, SciPy, Matplotlib, Jupyter và pytest trong
-	`requirements.txt`.
+- Ghim NumPy, SciPy, Matplotlib, pytest và PyYAML trong `requirements.txt`.
+- Khóa các phiên bản phụ thuộc và công cụ build trong `requirements.lock`.
 - Cấu hình đóng gói editable bằng `pyproject.toml`.
 
 ### G2 - Sinh và kiểm thử tín hiệu đồng bộ
@@ -74,6 +74,8 @@ CODE/
 │   └── sweep_config.yaml
 ├── notebooks/
 │   └── 01_exploration.ipynb
+├── Makefile
+├── requirements.lock
 ├── requirements.txt
 ├── pyproject.toml
 └── README.md
@@ -81,8 +83,8 @@ CODE/
 
 ## Yêu cầu môi trường
 
-- Linux/Ubuntu
-- Python 3.10 trở lên
+- Môi trường tham chiếu Linux/Ubuntu x86-64
+- GNU Make và CPython 3.12.3 có hỗ trợ `venv`
 - Internet trong lần cài dependency đầu tiên
 
 ## Cài đặt
@@ -90,30 +92,30 @@ CODE/
 Từ thư mục `CODE`:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m pip install -e .
+make help
+make setup
 ```
 
-Kích hoạt môi trường nếu muốn dùng lệnh `python` và `pytest` trực tiếp:
+`make setup` dùng lệnh `python3.12` mặc định. Nếu CPython 3.12.3 nằm ở
+đường dẫn khác, chạy `make setup PYTHON_BOOTSTRAP=/duong/dan/python3.12`.
+Lệnh tạo hoặc dùng lại `.venv` tương thích, cài các phiên bản đã khóa và
+cài package ở chế độ editable. Nếu đã có `.venv` dùng phiên bản Python
+khác hoặc dùng package hệ thống, hãy chuyển thư mục đó ra ngoài repository
+trước khi chạy lại `make setup`.
+
+## Chạy kiểm thử và kiểm tra mã nguồn
+
+Chạy toàn bộ test và kiểm tra thụt lề, khoảng trắng trong Git diff:
 
 ```bash
-source .venv/bin/activate
-```
-
-## Chạy kiểm thử
-
-Chạy toàn bộ test:
-
-```bash
-.venv/bin/pytest -q
+make test
+make lint
 ```
 
 Test chính của G2 là:
 
 ```bash
-.venv/bin/pytest -q tests/test_module_structure.py
+make test TESTS=tests/test_module_structure.py
 ```
 
 Kết quả đã xác nhận: `3 passed`, bao gồm kiểm tra exhaustive 100 vòng và
@@ -129,7 +131,7 @@ Pytest là bằng chứng tự động, nhưng output của nó chỉ là trạn
 Để có kết quả nhìn thấy được trong báo cáo, chạy:
 
 ```bash
-.venv/bin/python experiments/demo_noiseless.py
+make demo
 ```
 
 Lệnh này sẽ:
@@ -137,9 +139,9 @@ Lệnh này sẽ:
 - kiểm tra lại toàn bộ PSS, SSS và PCI trong môi trường noiseless;
 - đối chiếu 6 fingerprint vector cố định để bắt lỗi công thức;
 - in báo cáo theo từng tiêu chí thay vì chỉ hiện dấu chấm pytest;
-- tạo `results/g2_noiseless_report.png` với 4 biểu đồ: PSS, SSS, ánh xạ PCI
+- tạo `results/g2/g2_noiseless_report.png` với 4 biểu đồ: PSS, SSS, ánh xạ PCI
 	và trạng thái kiểm thử;
-- tạo `results/g2_noiseless_report.json` để lưu số liệu có thể trích vào báo cáo.
+- tạo `results/g2/g2_noiseless_report.json` để lưu số liệu có thể trích vào báo cáo.
 
 Kết quả mẫu:
 
@@ -159,9 +161,10 @@ giai đoạn sinh vector, nhưng chưa phải kết quả Pd của bộ đồng 
 
 ## Chạy notebook
 
-Khởi động Jupyter từ thư mục `CODE`:
+Cài thêm Jupyter khi cần chạy notebook. Từ thư mục `CODE`:
 
 ```bash
+.venv/bin/python -m pip install --no-build-isolation -c requirements.lock -e '.[notebook]'
 .venv/bin/jupyter lab
 ```
 
@@ -174,20 +177,6 @@ kênh truyền và bộ đồng bộ.
 Cấu hình mẫu nằm ở `experiments/sweep_config.yaml`. Bộ chạy hàng loạt nằm ở
 `experiments/run_sweep.py` và đã có giao diện cho seed, thư mục kết quả và
 resume; phần mô phỏng chi tiết sẽ được nối vào các module ở các cổng tiếp theo.
-
-## Lệnh nhanh
-
-```bash
-cd CODE
-source .venv/bin/activate
-pytest -q
-```
-
-Nếu đã cài dependency trước khi cập nhật README, cài lại pytest tương thích:
-
-```bash
-.venv/bin/python -m pip install -r requirements.txt
-```
 
 ## Tài liệu tham chiếu
 
