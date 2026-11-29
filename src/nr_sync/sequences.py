@@ -1,4 +1,4 @@
-"""5G NR synchronization sequences from 3GPP TS 38.211, section 7.4.2."""
+"""5G NR synchronization sequences from 3GPP TS 38.211 V17.8.0 §7.4.2."""
 
 from __future__ import annotations
 
@@ -6,13 +6,13 @@ import numpy as np
 
 
 def _binary_m_sequence(
-    taps: tuple[int, ...], initial_state: tuple[int, ...], length: int = 127
+    taps: tuple[int, ...], initial_state: tuple[int, ...]
 ) -> np.ndarray:
-    state = np.zeros(length + 7, dtype=np.int8)
-    state[:7] = initial_state
-    for index in range(length):
-        state[index + 7] = sum(state[index + tap] for tap in taps) % 2
-    return state[7 : 7 + length]
+    sequence = np.empty(127, dtype=np.int8)
+    sequence[:7] = initial_state
+    for index in range(sequence.size - 7):
+        sequence[index + 7] = sum(sequence[index + tap] for tap in taps) % 2
+    return sequence
 
 
 def _validate_ids(nid1: int, nid2: int) -> None:
@@ -40,16 +40,7 @@ def generate_sss(nid1: int, nid2: int) -> np.ndarray:
     m0 = 15 * (nid1 // 112) + 5 * nid2
     m1 = nid1 % 112
     n = np.arange(127)
-    sequence = np.empty(127, dtype=np.int8)
-    even = np.arange(64)
-    odd = np.arange(63)
-    sequence[2 * even] = (
-        (1 - 2 * x0[(even + m0) % 127]) * (1 - 2 * x1[(even + m1) % 127])
-    )
-    sequence[2 * odd + 1] = (
-        (1 - 2 * x0[(odd + m1) % 127]) * (1 - 2 * x1[(odd + m0) % 127])
-    )
-    return sequence
+    return (1 - 2 * x0[(n + m0) % 127]) * (1 - 2 * x1[(n + m1) % 127])
 
 
 def pci_from_ids(nid1: int, nid2: int) -> int:

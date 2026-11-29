@@ -6,55 +6,24 @@ cấu hình cho các thí nghiệm quét tham số.
 
 ## Trạng thái các cổng
 
-### G1 - Thiết lập môi trường và kiến trúc mã nguồn
+- [x] **G1. Môi trường mô phỏng.** Python 3.12.3, bộ phụ thuộc đã khóa và các
+  lệnh Make đã hợp nhất vào `main`. [PR #2](https://github.com/mk60022101/doan1/pull/2)
+- [x] **G2/C1. Sinh chuỗi và ánh xạ PCI.** Đã đối chiếu cả 3 chuỗi PSS và 1.008
+  chuỗi SSS (336 chuỗi cho mỗi `N_ID^2`) với TS 38.211 V17.8.0. Kiểm thử xác
+  nhận 6 fingerprint cố định, các tính chất tương quan và toàn bộ 1.008 PCI.
+- [ ] **G3. OFDM và AWGN.** Bước tiếp theo là triển khai ánh xạ PSS/SSS và
+  cyclic prefix trên `feat/03-ofdm`, sau đó đo SNR với kênh AWGN.
+- [ ] **G4. Kênh UAV.** Kiểm tra trễ đa đường, Doppler và CFO.
+- [ ] **G5. Bộ thu A0 và A1.** Khôi phục timing và PCI, rồi kiểm tra bù CFO thô.
+- [ ] **G6/C3. Bộ thu A2 và đồng bộ noiseless.** Xác minh PSS, SSS, PCI và
+  timing đều đúng trong ít nhất 100 lần thử trên waveform. Đo chi phí xử lý
+  và đóng góp của từng bước bù CFO.
+- [ ] **G7. Mô phỏng Monte Carlo.** Hoàn thiện các chỉ số, chạy sweep và tái
+  tạo hình từ kết quả.
+- [ ] **G8. Báo cáo, slide và demo.** Kiểm tra khả năng tái lập độc lập và
+  hoàn thiện tài liệu nghiệm thu.
 
-Đã hoàn thành:
-
-- Khởi tạo Git repository trên Linux/Ubuntu.
-- Tổ chức mã lõi trong `src/nr_sync`.
-- Tổ chức kiểm thử trong `tests`.
-- Tổ chức thí nghiệm và cấu hình chạy hàng loạt trong `experiments`.
-- Tạo môi trường ảo `.venv`.
-- Ghim NumPy, SciPy, Matplotlib, pytest và PyYAML trong `requirements.txt`.
-- Khóa các phiên bản phụ thuộc và công cụ build trong `requirements.lock`.
-- Cấu hình đóng gói editable bằng `pyproject.toml`.
-
-### G2 - Sinh và kiểm thử tín hiệu đồng bộ
-
-Đã hoàn thành module `src/nr_sync/sequences.py`:
-
-- Sinh đủ 3 chuỗi PSS theo `N_ID^2` trong miền `{0, 1, 2}`.
-- Sinh đủ 336 chuỗi SSS theo `N_ID^1` trong miền `[0, 335]` kết hợp với
-	3 giá trị `N_ID^2`.
-- Ánh xạ chính xác `PCI = 3 * N_ID^1 + N_ID^2`, phủ toàn bộ 1008 PCI từ 0
-	đến 1007.
-- Chuỗi đầu ra có 127 phần tử BPSK trong `{-1, +1}` và xác định hoàn toàn
-	theo input.
-
-Cổng C1/C3 được kiểm thử trong môi trường lý tưởng, không nhiễu và không CFO.
-Bộ test kiểm tra toàn bộ miền PSS, SSS và PCI trong tối thiểu 100 lần lặp.
-
-Điểm quan trọng: chỉ nhìn thấy `3 passed` chưa đủ để kết luận công thức đúng.
-Vì vậy test hiện tại còn có oracle độc lập viết lại recurrence/interleaving
-theo TS 38.211, 6 fingerprint SHA-256 cố định của các vector tham chiếu và
-kiểm tra các input ngoài miền. Nhờ đó, nếu sửa sai công thức nhưng vẫn trả về
-vector dài 127 gồm `+1/-1`, test sẽ thất bại.
-
-## Mục tiêu demo hiện tại có ý nghĩa gì?
-
-Mục tiêu “chạy pytest trực tiếp và đạt 100% trong kịch bản Noiseless” là một
-cổng kiểm tra nền tảng, chưa phải toàn bộ hệ thống đồng bộ hóa. Nó chứng minh
-rằng phần sinh vector ban đầu đã đúng và ổn định:
-
-1. Mỗi `N_ID^2` tạo ra đúng một PSS dài 127.
-2. Mỗi cặp `N_ID^1, N_ID^2` tạo ra đúng một SSS dài 127.
-3. Công thức PCI phủ đủ 1008 giá trị.
-4. Cùng input luôn cho cùng output trong 100 lần lặp.
-
-Nó chưa chứng minh bộ thu đã tìm được timing từ waveform thực tế. Để đạt mục
-tiêu cuối của đồ án, cần phát triển tiếp theo thứ tự: OFDM và CP, kênh AWGN/
-đa đường/Doppler/CFO, bộ phát hiện A0-A2, sau đó mới đo Pd/Pfa/RMSE và chạy
-sweep. Mỗi bước cần thêm test trước khi chuyển sang bước kế tiếp.
+Các nhánh và tiêu chí nghiệm thu được ghi trong [kế hoạch triển khai](docs/PLAN.md#feature-branches-and-acceptance).
 
 ## Cấu trúc thư mục
 
@@ -118,12 +87,9 @@ Test chính của G2 là:
 make test TESTS=tests/test_module_structure.py
 ```
 
-Kết quả đã xác nhận: `3 passed`, bao gồm kiểm tra exhaustive 100 vòng và
-kiểm tra đủ 1008 giá trị PCI.
-
-Sau khi bổ sung kiểm tra tham chiếu, kết quả đầy đủ hiện tại là `5 passed`:
-oracle công thức, fingerprint vector, input validation, exhaustive Noiseless
-và PCI coverage.
+Bộ test đối chiếu từng chuỗi với một bộ sinh tham chiếu độc lập trong 100 lần
+lặp, kiểm tra 6 fingerprint SHA-256, tính chất tương quan, ID ngoài miền và
+ánh xạ đủ 1.008 PCI.
 
 ## Demo trực quan G2
 
@@ -148,16 +114,17 @@ Kết quả mẫu:
 ```text
 G2 NOISELESS DEMO
 ============================================================
-PSS:           3/3 unique sequences ........ PASS
-SSS:           1008/1008 cases ........ PASS
-PCI:           1008/1008 values ................. PASS
-Determinism:   100 repetitions ............... PASS
+PSS:           3/3 unique sequences............... PASS
+SSS:           1008/1008 cases.................... PASS
+PCI:           1008/1008 values................... PASS
+Reference:     6 fixed vectors.................... PASS
+Determinism:   100 repetitions.................... PASS
 ------------------------------------------------------------
 RESULT: 100% NOISELESS VALIDATION PASSED
 ```
 
-Hình PNG sinh ra là artifact để đưa vào slide. Nó chứng minh G2 đã vượt qua
-giai đoạn sinh vector, nhưng chưa phải kết quả Pd của bộ đồng bộ trên waveform.
+Hình PNG ghi kết quả kiểm tra sinh chuỗi của G2. C3 cần các lần thử riêng
+trên waveform để đo khả năng khôi phục timing và PCI của bộ thu.
 
 ## Chạy notebook
 
@@ -180,5 +147,5 @@ resume; phần mô phỏng chi tiết sẽ được nối vào các module ở c
 
 ## Tài liệu tham chiếu
 
-Các công thức PSS, SSS và PCI được triển khai theo 3GPP TS 38.211, mục
-7.4.2 về tín hiệu đồng bộ SS/PBCH block.
+Công thức PSS và SSS theo mục 7.4.2.2.1 và 7.4.2.3.1 của
+[3GPP TS 38.211 V17.8.0](https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/17.08.00_60/ts_138211v170800p.pdf).
