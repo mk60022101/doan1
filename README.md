@@ -11,13 +11,13 @@ cấu hình cho các thí nghiệm quét tham số.
 - [x] **G2/C1. Sinh chuỗi và ánh xạ PCI.** Đã đối chiếu cả 3 chuỗi PSS và 1.008
   chuỗi SSS (336 chuỗi cho mỗi `N_ID^2`) với TS 38.211 V17.8.0. Kiểm thử xác
   nhận 6 fingerprint cố định, các tính chất tương quan và toàn bộ 1.008 PCI.
-- [ ] **G3. OFDM và AWGN.** Bước tiếp theo là triển khai ánh xạ PSS/SSS và
-  cyclic prefix trên `feat/03-ofdm`, sau đó đo SNR với kênh AWGN.
+- [x] **G3/C2. OFDM và AWGN.** Đã kiểm tra vòng lặp OFDM tại SCS 15, 30 và
+  60 kHz và đo đường cong phát hiện A0 trong AWGN với CFO bằng 0.
 - [ ] **G4. Kênh UAV.** Kiểm tra trễ đa đường, Doppler và CFO.
 - [ ] **G5. Bộ thu A0 và A1.** Khôi phục timing và PCI, rồi kiểm tra bù CFO thô.
-- [ ] **G6/C3. Bộ thu A2 và đồng bộ noiseless.** Xác minh PSS, SSS, PCI và
-  timing đều đúng trong ít nhất 100 lần thử trên waveform. Đo chi phí xử lý
-  và đóng góp của từng bước bù CFO.
+- [ ] **G6/C3. Bộ thu A2 và đồng bộ noiseless.** A0 noiseless passed, A1/A2 pending.
+  A0 khôi phục đúng PSS, SSS, PCI và timing trong 108/108 lần thử trên waveform
+  tại ba SCS. Kiểm tra chung A0/A1/A2 và đo đóng góp của từng bước bù CFO ở G6.
 - [ ] **G7. Mô phỏng Monte Carlo.** Hoàn thiện các chỉ số, chạy sweep và tái
   tạo hình từ kết quả.
 - [ ] **G8. Báo cáo, slide và demo.** Kiểm tra khả năng tái lập độc lập và
@@ -32,9 +32,9 @@ CODE/
 ├── src/
 │   └── nr_sync/
 │       ├── sequences.py       # PSS, SSS và ánh xạ PCI - đã triển khai
-│       ├── ofdm.py            # Tài nguyên, IFFT/FFT và CP - khung G3
-│       ├── channel.py         # AWGN, đa đường, Doppler, CFO - khung G3
-│       ├── synchronizer.py    # A0, A1, A2 - khung G4
+│       ├── ofdm.py            # Ánh xạ PSS/SSS, IFFT/FFT và CP
+│       ├── channel.py         # AWGN đã triển khai
+│       ├── synchronizer.py    # A0 đã triển khai
 │       └── metrics.py         # Pd, Pfa, RMSE, CI - khung G5
 ├── tests/
 │   └── test_module_structure.py
@@ -125,6 +125,28 @@ RESULT: 100% NOISELESS VALIDATION PASSED
 
 Hình PNG ghi kết quả kiểm tra sinh chuỗi của G2. C3 cần các lần thử riêng
 trên waveform để đo khả năng khôi phục timing và PCI của bộ thu.
+
+## Demo waveform và AWGN G3
+
+```bash
+make demo STAGE=ofdm
+make demo STAGE=awgn
+```
+
+`STAGE=ofdm` ghi sai số vòng lặp và kết quả A0 noiseless theo từng SCS vào
+`results/g3/g3_ofdm.json`. SSB mô phỏng có bốn ký hiệu OFDM, 240 sóng mang
+con, FFT trực chuẩn 512 điểm và CP cố định 36 mẫu mỗi ký hiệu. Sai số tương
+đối lớn nhất trong lần chạy mặc định là khoảng `2.84e-16` với ngưỡng C2
+`1e-10`.
+
+`STAGE=awgn` ghi `g3_awgn.png`, `g3_awgn.csv` và `g3_awgn.json` trong
+`results/g3/`. Cấu hình mặc định dùng SCS 30 kHz và CFO 0 Hz, hiệu chỉnh
+trên 20.000 mẫu thu chỉ chứa nhiễu và 20.000 mẫu thu chỉ chứa PSS và nhiễu,
+rồi chạy 1.000 lần thử tại mỗi điểm từ -15 đến 20 dB, bước 5 dB.
+SNR dùng công suất trung bình trên các mẫu hữu ích
+của PSS và SSS. Ngưỡng phát hiện, seed và khoảng tin cậy Wilson 95% được
+ghi trong JSON. Kết quả mặc định tại -15 dB là 831/1.000 PSS đúng và
+690/1.000 SSS và PCI đúng. Từ -10 đến 20 dB, mỗi chỉ số đạt 1.000/1.000.
 
 ## Chạy notebook
 

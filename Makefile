@@ -14,6 +14,8 @@ help:
 		'make test     Run pytest (optionally set TESTS to files or test nodes)' \
 		'make lint     Check Python indentation and Git diff whitespace' \
 		'make demo     Run the G2 noiseless sequence demo' \
+		'make demo STAGE=ofdm   Run the G3 round trip and A0 noiseless demo' \
+		'make demo STAGE=awgn   Run the G3 AWGN detection sweep' \
 		'PYTHON_BOOTSTRAP defaults to python3.12 and must be CPython 3.12.3.'
 
 setup:
@@ -42,5 +44,8 @@ lint: check-venv
 	git diff --cached --check
 
 demo: check-venv
-	@test -z "$(STAGE)" || { printf '%s\n' 'This checkout ships the default G2 demo. Run make demo.' >&2; exit 1; }
+ifeq ($(strip $(STAGE)),)
 	$(PYTHON) -I experiments/demo_noiseless.py --output-dir results/g2
+else
+	$(PYTHON) -I experiments/demo_sync.py "$(STAGE)"
+endif
