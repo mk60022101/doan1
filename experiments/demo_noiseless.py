@@ -15,13 +15,14 @@ import numpy as np
 
 from nr_sync.sequences import generate_pss, generate_sss, pci_from_ids
 
+# SHA-256 of signed int8 vectors independently derived from TS 38.211 V17.8.0.
 REFERENCE_FINGERPRINTS = {
-    ("pss", 0, None): "3bca62867edc692633de90aed0a9fa70f30c9659ea65a65bb62c15c34deec433",
-    ("pss", 1, None): "f97b25a05fb7bfac599167b80d4ff318a68dbf8ae7237b0b7acc427d60651ba5",
-    ("pss", 2, None): "9d8aa9f9113a534c11183dbac3d8f22abea7e219024ad72af9aedb17a40094ca",
-    ("sss", 0, 0): "880ba4f160197d4a6b46a8dba62f41421a07b942eb9687973c3f18d3428ac8ee",
-    ("sss", 100, 1): "ea01207a23580619d4b548f407c3c25f16ebe1f466bac026101e4167adba25e9",
-    ("sss", 335, 2): "ab8b7dcf64b3f360f5f0cfcfaf9e85ac2dd18b0eeda2346dab43de940f8bd865",
+    ("pss", 0, None): "e0d63726c7c1598e93d355be13a7fb6a27f4de2a6ce1e96808d16730043cbe3f",
+    ("pss", 1, None): "f7872101a68d74078252c201b2e43da3394ee191f1188aa5db04104ab4615151",
+    ("pss", 2, None): "b2eaabf0606efd18d17a96707cf7bf853a8b9b46fc9b5ef1149f258e7b886c0c",
+    ("sss", 0, 0): "a56d79e9cb60daee51be5b3c51ca52ab2fb82bbb4dbe2d85f0a5236ce453a7c3",
+    ("sss", 100, 1): "8ea65de62f7f842c8e8362cab7771dcf6c2aff196a535a10d0ad7ed75e90ee35",
+    ("sss", 335, 2): "21391b31639e98a0e3dae4995918c39fa69284957eebc7064640e458966a496c",
 }
 
 
@@ -128,13 +129,17 @@ def main() -> None:
 
     print("G2 NOISELESS DEMO")
     print("=" * 60)
-    print(f"PSS:           {report['pss_count']}/3 unique sequences ........ PASS")
-    print(f"SSS:           {report['sss_cases_per_repetition']}/1008 cases ........ PASS")
-    print(f"PCI:           {report['pci_count']}/1008 values ................. PASS")
-    print(f"Reference:     {len(REFERENCE_FINGERPRINTS)} fixed vectors .......... {'PASS' if report['reference_pass'] else 'FAIL'}")
-    print(f"Determinism:   {report['repetitions']} repetitions ............... {'PASS' if report['deterministic_pass'] else 'FAIL'}")
+    checks = (
+        (f"PSS:           {report['pss_count']}/3 unique sequences", report["pss_pass"]),
+        (f"SSS:           {report['sss_cases_per_repetition']}/1008 cases", report["sss_pass"]),
+        (f"PCI:           {report['pci_count']}/1008 values", report["pci_pass"]),
+        (f"Reference:     {len(REFERENCE_FINGERPRINTS)} fixed vectors", report["reference_pass"]),
+        (f"Determinism:   {report['repetitions']} repetitions", report["deterministic_pass"]),
+    )
+    for label, passed in checks:
+        print(f"{label:.<50} {'PASS' if passed else 'FAIL'}")
     print("-" * 60)
-    print("RESULT: 100% NOISELESS VALIDATION PASSED")
+    print("RESULT: 100% NOISELESS VALIDATION PASSED" if report["all_pass"] else "RESULT: NOISELESS VALIDATION FAILED")
     print(f"Figure: {figure_path}")
     print(f"Data:   {report_path}")
 
