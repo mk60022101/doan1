@@ -1,36 +1,50 @@
 """A0, A1 and A2 synchronization procedures."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
+import math
 from numbers import Integral
 
 import numpy as np
 from scipy.signal import correlate
 
-from . import ofdm, sequences
+from . import channel, ofdm, sequences
+
+
+_SSS_OFFSET = (ofdm.SSS_SYMBOL - ofdm.PSS_SYMBOL) * (ofdm.N_FFT + ofdm.CP_LENGTH)
 
 
 @dataclass(frozen=True)
 class A0Config:
-    """Search limits and normalized detection thresholds for A0."""
+    """Shared search limits and normalized detection thresholds for A0 and A1."""
 
     scs_hz: int = 30_000
     max_burst_start: int = 511
     pss_threshold: float = 0.5
     sss_threshold: float = 0.5
+    max_abs_cfo_hz: float = 18_000.0
 
     def __post_init__(self):
-        ofdm.sample_rate_hz(self.scs_hz)
+        sample_rate_hz = ofdm.sample_rate_hz(self.scs_hz)
         if not isinstance(self.max_burst_start, Integral) or self.max_burst_start < 0:
             raise ValueError("max_burst_start must be a nonnegative integer")
         for threshold in (self.pss_threshold, self.sss_threshold):
             if not 0 < threshold <= 1:
                 raise ValueError("detector thresholds must be in (0, 1]")
+        max_grid_limit_hz = (sample_rate_hz - self.scs_hz) / 2
+        if not 0 <= self.max_abs_cfo_hz <= max_grid_limit_hz:
+            raise ValueError("max_abs_cfo_hz must be nonnegative and keep the grid below Nyquist")
+
+    @property
+    def cfo_grid_limit_hz(self) -> float:
+        """Return the absolute A1 grid endpoint after rounding outward."""
+        spacing_hz = self.scs_hz / 2
+        return math.ceil(self.max_abs_cfo_hz / spacing_hz) * spacing_hz
 
 
 @dataclass(frozen=True)
 class A0Result:
-    """PSS timing candidate and accepted cell identities."""
+    """PSS timing candidate, accepted cell identities, and CFO in hertz."""
 
     timing: int
     pss_score: float
@@ -39,6 +53,7 @@ class A0Result:
     nid1: int | None = None
     pci: int | None = None
     applied_cfo_hz: float = 0.0
+    coarse_cfo_hz: float | None = None
 
     @property
     def pss_accepted(self) -> bool:
@@ -89,35 +104,61 @@ def _search_sss(samples: np.ndarray, nid2: int) -> tuple[int, float]:
     return nid1, min(float(scores[nid1]), 1.0)
 
 
+def _prepare_capture(waveform, config: A0Config) -> tuple[np.ndarray, slice]:
+    waveform = np.asarray(waveform, dtype=np.complex128)
+    cp_length, n_fft = ofdm.CP_LENGTH, ofdm.N_FFT
+    pss_stop = cp_length + config.max_burst_start + n_fft
+    if waveform.ndim != 1 or waveform.size < pss_stop + _SSS_OFFSET:
+        raise ValueError("capture must cover the full PSS search and corresponding SSS windows")
+    if not np.all(np.isfinite(waveform)):
+        raise ValueError("capture samples must be finite")
+    return waveform, slice(cp_length, pss_stop)
+
+
+def _detect_pss_sss(waveform: np.ndarray, config: A0Config, pss_window: slice) -> A0Result:
+    offset, nid2, pss_score = _search_pss(waveform[pss_window])
+    timing = pss_window.start + offset
+    if pss_score < config.pss_threshold:
+        return A0Result(timing, pss_score)
+
+    sss_start = timing + _SSS_OFFSET
+    nid1, sss_score = _search_sss(waveform[sss_start:sss_start + ofdm.N_FFT], nid2)
+    if sss_score < config.sss_threshold:
+        return A0Result(timing, pss_score, sss_score, nid2)
+    return A0Result(timing, pss_score, sss_score, nid2, nid1, sequences.pci_from_ids(nid1, nid2))
+
+
 def detect_a0(waveform, config: A0Config) -> A0Result:
     """Detect PSS and SSS without CFO compensation.
 
     Timing is the sample index of the useful PSS start. The search includes
     every burst start from zero through config.max_burst_start.
     """
-    waveform = np.asarray(waveform, dtype=np.complex128)
-    cp_length, n_fft = ofdm.CP_LENGTH, ofdm.N_FFT
-    pss_stop = cp_length + config.max_burst_start + n_fft
-    sss_offset = (ofdm.SSS_SYMBOL - ofdm.PSS_SYMBOL) * (n_fft + cp_length)
-    if waveform.ndim != 1 or waveform.size < pss_stop + sss_offset:
-        raise ValueError("capture must cover the full PSS search and corresponding SSS windows")
-    if not np.all(np.isfinite(waveform)):
-        raise ValueError("capture samples must be finite")
-    offset, nid2, pss_score = _search_pss(waveform[cp_length:pss_stop])
-    timing = cp_length + offset
-    if pss_score < config.pss_threshold:
-        return A0Result(timing, pss_score)
-
-    sss_start = timing + sss_offset
-    nid1, sss_score = _search_sss(waveform[sss_start:sss_start + n_fft], nid2)
-    if sss_score < config.sss_threshold:
-        return A0Result(timing, pss_score, sss_score, nid2)
-    return A0Result(timing, pss_score, sss_score, nid2, nid1, sequences.pci_from_ids(nid1, nid2))
+    capture, pss_window = _prepare_capture(waveform, config)
+    return _detect_pss_sss(capture, config, pss_window)
 
 
-def detect_a1(waveform, config):
-    """Estimate timing and NID1 using the A1 procedure."""
-    raise NotImplementedError
+def _estimate_coarse_cfo(search: np.ndarray, config: A0Config, sample_rate_hz: int) -> float:
+    spacing_hz = config.scs_hz / 2
+    limit = int(config.cfo_grid_limit_hz / spacing_hz)
+
+    def rank(index: int) -> tuple[float, int, int]:
+        # Starting derotation at the search window only shifts the common phase.
+        compensated = channel.apply_cfo(search, -index * spacing_hz, sample_rate_hz)
+        _, _, score = _search_pss(compensated)
+        return score, -abs(index), -index
+
+    return max(range(-limit, limit + 1), key=rank) * spacing_hz
+
+
+def detect_a1(waveform, config: A0Config) -> A0Result:
+    """Estimate signed CFO from PSS, then detect PSS and SSS after compensation."""
+    capture, pss_window = _prepare_capture(waveform, config)
+    sample_rate_hz = ofdm.sample_rate_hz(config.scs_hz)
+    estimate_hz = _estimate_coarse_cfo(capture[pss_window], config, sample_rate_hz)
+    compensated = channel.apply_cfo(capture, -estimate_hz, sample_rate_hz)
+    result = _detect_pss_sss(compensated, config, pss_window)
+    return replace(result, applied_cfo_hz=estimate_hz, coarse_cfo_hz=estimate_hz)
 
 
 def detect_a2(waveform, config):

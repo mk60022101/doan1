@@ -1,8 +1,8 @@
-"""Demos for OFDM, noiseless A0, AWGN, and the UAV channel."""
+"""Demos for OFDM, noiseless A0, AWGN, the UAV channel, and A1."""
 
 import argparse
 import csv
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 
@@ -11,9 +11,9 @@ import numpy as np
 from scipy.stats import binomtest
 import yaml
 
-from nr_sync import channel, ofdm
+from nr_sync import channel, ofdm, sequences
 from nr_sync.channel import add_awgn
-from nr_sync.synchronizer import A0Config, detect_a0
+from nr_sync.synchronizer import A0Config, detect_a0, detect_a1
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -259,12 +259,72 @@ def _write_channel_report(args):
     print(f"C4 passed | maximum relative Doppler error {max_error:.3e}")
 
 
+def _write_a1_report(args):
+    rng = np.random.default_rng(args.seed)
+    nominal_config = A0Config(scs_hz=args.scs_hz)
+    sample_rate_hz = ofdm.sample_rate_hz(args.scs_hz)
+    spacing_hz = args.scs_hz / 2
+    speed_mps = 150 / 3.6
+    nominal_hz, stress_hz = 3.5e9, 28e9
+    stress_maximum_hz = (
+        channel.doppler_hz(speed_mps, stress_hz, 0)
+        + channel.oscillator_cfo_hz(stress_hz, 5)
+    )
+    stress_config = replace(nominal_config, max_abs_cfo_hz=stress_maximum_hz)
+    cases = (
+        (nominal_config, nominal_hz, 0.0, 0, 0),
+        (nominal_config, nominal_hz, speed_mps, 0, 5),
+        (nominal_config, nominal_hz, speed_mps, 180, -5),
+        (stress_config, stress_hz, speed_mps, 0, 5),
+        (stress_config, stress_hz, speed_mps, 180, -5),
+    )
+    rows = []
+    for config, carrier_hz, velocity, angle_deg, oscillator_ppm in cases:
+        doppler_hz = channel.doppler_hz(velocity, carrier_hz, np.deg2rad(angle_deg))
+        oscillator_hz = channel.oscillator_cfo_hz(carrier_hz, oscillator_ppm)
+        injected_hz = doppler_hz + oscillator_hz
+        nid1, nid2, start, phase = _truth(rng, config)
+        timing, pci = start + ofdm.CP_LENGTH, sequences.pci_from_ids(nid1, nid2)
+        received = channel.apply_cfo(
+            _capture(nid1, nid2, start, phase, config), injected_hz, sample_rate_hz,
+        )
+        a0 = detect_a0(received, config)
+        a1 = detect_a1(received, config)
+        error_hz = a1.coarse_cfo_hz - injected_hz
+        passed = a1.timing == timing and a1.pci == pci and abs(error_hz) <= spacing_hz / 2
+        rows.append(dict(
+            carrier_hz=carrier_hz, speed_mps=velocity, angle_deg=angle_deg,
+            oscillator_ppm=oscillator_ppm, doppler_hz=doppler_hz, oscillator_hz=oscillator_hz,
+            grid_limit_hz=config.cfo_grid_limit_hz, injected_cfo_hz=injected_hz,
+            nid1=nid1, nid2=nid2, timing=timing, pci=pci, phase_rad=phase,
+            a0=asdict(a0), a1=asdict(a1), cfo_error_hz=error_hz, passed=passed,
+        ))
+        print(
+            f"{carrier_hz / 1e9:g} GHz | CFO {injected_hz:+11.3f} Hz | "
+            f"A1 {a1.coarse_cfo_hz:+11.3f} Hz | "
+            f"A1 timing {a1.timing}/{timing}, PCI {a1.pci}/{pci} | "
+            f"A0 timing {a0.timing}/{timing}, PCI {a0.pci}/{pci}"
+        )
+
+    passed = all(row["passed"] for row in rows)
+    _write_json(args.output_dir / "g5_a1.json", dict(
+        seed=args.seed, scs_hz=args.scs_hz, sample_rate_hz=sample_rate_hz,
+        grid_spacing_hz=spacing_hz, g5_passed=passed, cases=rows,
+    ))
+    if not passed:
+        raise RuntimeError("G5 did not recover timing, PCI and coarse CFO for every case")
+    print(f"G5 passed | {len(rows)}/{len(rows)} exact timing and PCI with CFO within half a grid step")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("ofdm", "awgn", "channel"))
+    parser.add_argument("stage", choices=("ofdm", "awgn", "channel", "a1"))
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--seed", type=int, default=20261129)
-    parser.add_argument("--scs-hz", type=int, choices=ofdm.SCS_VALUES_HZ, default=30_000)
+    parser.add_argument(
+        "--scs-hz", type=int, choices=ofdm.SCS_VALUES_HZ,
+        help="subcarrier spacing (default: 15000 for A1, 30000 otherwise)",
+    )
     parser.add_argument("--calibration-trials", type=int, default=20_000)
     parser.add_argument("--trials", type=int, default=1000)
     parser.add_argument("--snr-db", type=float, nargs="+", default=SNR_POINTS_DB)
@@ -274,13 +334,17 @@ def main():
     if not np.all(np.isfinite(args.snr_db)) or len(set(args.snr_db)) != len(args.snr_db):
         parser.error("SNR points must be finite and distinct")
 
+    if args.scs_hz is None:
+        args.scs_hz = 15_000 if args.stage == "a1" else 30_000
     if args.output_dir is None:
-        args.output_dir = Path("results/g4" if args.stage == "channel" else "results/g3")
+        args.output_dir = Path({"channel": "results/g4", "a1": "results/g5"}.get(args.stage, "results/g3"))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if args.stage == "ofdm":
         _write_ofdm_report(args.output_dir, args.seed)
     elif args.stage == "channel":
         _write_channel_report(args)
+    elif args.stage == "a1":
+        _write_a1_report(args)
     else:
         _write_awgn_report(args)
     print(f"Evidence written to {args.output_dir}")
