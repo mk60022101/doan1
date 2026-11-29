@@ -15,8 +15,9 @@ cấu hình cho các thí nghiệm quét tham số.
   60 kHz và đo đường cong phát hiện A0 trong AWGN với CFO bằng 0.
 - [x] **G4/C4. Kênh UAV.** Đã kiểm tra trễ TDL-A, dấu Doppler và CFO.
   Sai số Doppler đo từ pha trong thử nghiệm một đường truyền dưới 1%.
-- [ ] **G5. Bộ thu A0 và A1.** Khôi phục timing và PCI, rồi kiểm tra bù CFO thô.
-- [ ] **G6/C3. Bộ thu A2 và đồng bộ noiseless.** A0 noiseless passed, A1/A2 pending.
+- [x] **G5. Bộ thu A0 và A1.** A1 khôi phục đúng timing và PCI trong cả 5
+  ca kiểm tra CFO ở SCS 15 kHz.
+- [ ] **G6/C3. Bộ thu A2 và đồng bộ noiseless.**
   A0 khôi phục đúng PSS, SSS, PCI và timing trong 108/108 lần thử trên waveform
   tại ba SCS. Kiểm tra chung A0/A1/A2 và đo đóng góp của từng bước bù CFO ở G6.
 - [ ] **G7. Mô phỏng Monte Carlo.** Hoàn thiện các chỉ số, chạy sweep và tái
@@ -35,7 +36,7 @@ CODE/
 │       ├── sequences.py       # PSS, SSS và ánh xạ PCI - đã triển khai
 │       ├── ofdm.py            # Ánh xạ PSS/SSS, IFFT/FFT và CP
 │       ├── channel.py         # AWGN, đa đường, Doppler và CFO
-│       ├── synchronizer.py    # A0 đã triển khai
+│       ├── synchronizer.py    # Bộ thu A0 và A1
 │       └── metrics.py         # Pd, Pfa, RMSE, CI - khung G5
 ├── tests/
 │   └── test_module_structure.py
@@ -162,6 +163,20 @@ là 7, 15 và 30 mẫu tại SCS 15, 30 và 60 kHz. Mỗi tap phức được gi
 định trong một burst. Doppler và CFO dao động cộng thành một độ lệch tần
 số chung. Demo đo độ dốc pha của tín hiệu đơn đường tại góc 0° và 180°
 để kiểm tra dấu và sai số tương đối dưới 1%. [Profile TDL-A](configs/tdl_a.yaml)
+
+## Demo bù CFO thô G5
+
+```bash
+make demo STAGE=a1
+```
+
+Ở SCS 15 kHz, A1 dùng bước lưới CFO 7,5 kHz. `A0Config.max_abs_cfo_hz`
+mặc định là 18 kHz, cho lưới đến ±22,5 kHz. Demo dùng lưới đến ±150 kHz
+cho ca 28 GHz. A0 và A1 xử lý cùng một tín hiệu noiseless tại CFO bằng 0,
+khoảng ±17,99 kHz (3,5 GHz) và ±143,89 kHz (28 GHz).
+`results/g5/g5_a1.json` ghi seed, CFO đưa vào và ước lượng, timing và PCI
+của từng bộ thu. Demo yêu cầu A1 khôi phục đúng timing và PCI với sai số CFO
+không quá nửa bước lưới.
 
 ## Chạy notebook
 
