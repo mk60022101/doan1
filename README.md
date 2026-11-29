@@ -13,7 +13,8 @@ cấu hình cho các thí nghiệm quét tham số.
   nhận 6 fingerprint cố định, các tính chất tương quan và toàn bộ 1.008 PCI.
 - [x] **G3/C2. OFDM và AWGN.** Đã kiểm tra vòng lặp OFDM tại SCS 15, 30 và
   60 kHz và đo đường cong phát hiện A0 trong AWGN với CFO bằng 0.
-- [ ] **G4. Kênh UAV.** Kiểm tra trễ đa đường, Doppler và CFO.
+- [x] **G4/C4. Kênh UAV.** Đã kiểm tra trễ TDL-A, dấu Doppler và CFO.
+  Sai số Doppler đo từ pha trong thử nghiệm một đường truyền dưới 1%.
 - [ ] **G5. Bộ thu A0 và A1.** Khôi phục timing và PCI, rồi kiểm tra bù CFO thô.
 - [ ] **G6/C3. Bộ thu A2 và đồng bộ noiseless.** A0 noiseless passed, A1/A2 pending.
   A0 khôi phục đúng PSS, SSS, PCI và timing trong 108/108 lần thử trên waveform
@@ -33,7 +34,7 @@ CODE/
 │   └── nr_sync/
 │       ├── sequences.py       # PSS, SSS và ánh xạ PCI - đã triển khai
 │       ├── ofdm.py            # Ánh xạ PSS/SSS, IFFT/FFT và CP
-│       ├── channel.py         # AWGN đã triển khai
+│       ├── channel.py         # AWGN, đa đường, Doppler và CFO
 │       ├── synchronizer.py    # A0 đã triển khai
 │       └── metrics.py         # Pd, Pfa, RMSE, CI - khung G5
 ├── tests/
@@ -147,6 +148,20 @@ SNR dùng công suất trung bình trên các mẫu hữu ích
 của PSS và SSS. Ngưỡng phát hiện, seed và khoảng tin cậy Wilson 95% được
 ghi trong JSON. Kết quả mặc định tại -15 dB là 831/1.000 PSS đúng và
 690/1.000 SSS và PCI đúng. Từ -10 đến 20 dB, mỗi chỉ số đạt 1.000/1.000.
+
+## Demo kênh UAV G4
+
+```bash
+make demo STAGE=channel
+```
+
+Demo ghi `results/g4/g4_channel.json` với seed, công suất tap, trễ theo mẫu,
+Doppler và tổng CFO cấu hình và đo được. Profile TDL-A dùng độ trải trễ RMS
+100 ns. Sau khi làm tròn và gộp công suất của các tap trùng mẫu, trễ tối đa
+là 7, 15 và 30 mẫu tại SCS 15, 30 và 60 kHz. Mỗi tap phức được giữ cố
+định trong một burst. Doppler và CFO dao động cộng thành một độ lệch tần
+số chung. Demo đo độ dốc pha của tín hiệu đơn đường tại góc 0° và 180°
+để kiểm tra dấu và sai số tương đối dưới 1%. [Profile TDL-A](configs/tdl_a.yaml)
 
 ## Chạy notebook
 
