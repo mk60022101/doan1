@@ -1,4 +1,4 @@
-"""G3 OFDM, noiseless A0, and zero-CFO AWGN evidence."""
+"""Demos for OFDM, noiseless A0, AWGN, and the UAV channel."""
 
 import argparse
 import csv
@@ -9,8 +9,9 @@ from pathlib import Path
 import matplotlib
 import numpy as np
 from scipy.stats import binomtest
+import yaml
 
-from nr_sync import ofdm
+from nr_sync import channel, ofdm
 from nr_sync.channel import add_awgn
 from nr_sync.synchronizer import A0Config, detect_a0
 
@@ -196,10 +197,72 @@ def _write_awgn_report(args):
     print(f"Maximum measured SNR error: {max(abs(row['measured_snr_db'] - row['snr_db']) for row in rows):.3f} dB")
 
 
+def _phase_slope_hz(samples, sample_rate_hz):
+    adjacent_product = np.vdot(samples[:-1], samples[1:])
+    return float(np.angle(adjacent_product) * sample_rate_hz / (2 * np.pi))
+
+
+def _write_channel_report(args):
+    profile_path = Path(__file__).resolve().parents[1] / "configs" / "tdl_a.yaml"
+    profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    normalized_delays, powers_db = zip(*profile["taps"])
+    rng = np.random.default_rng(args.seed)
+    tdl_rows = []
+    for scs_hz in ofdm.SCS_VALUES_HZ:
+        sample_rate_hz = ofdm.sample_rate_hz(scs_hz)
+        delays, powers = channel.quantize_pdp(
+            normalized_delays, powers_db, profile["rms_delay_spread_ns"], sample_rate_hz,
+        )
+        taps = channel.draw_taps(powers, rng)
+        response = channel.apply_multipath([1], taps, delays)
+        observed = np.flatnonzero(response)
+        if not np.array_equal(observed, delays) or not np.array_equal(response[delays], taps):
+            raise RuntimeError(f"TDL-A impulse response failed at {scs_hz} Hz SCS")
+        tdl_rows.append(dict(
+            scs_hz=scs_hz, sample_rate_hz=sample_rate_hz, delays_samples=observed.tolist(),
+            powers_linear=powers.tolist(), realized_powers_linear=(np.abs(response[observed]) ** 2).tolist(),
+        ))
+        print(f"{scs_hz / 1000:g} kHz SCS | TDL-A {delays.size} delay bins | maximum {delays[-1]} samples")
+
+    carrier_hz = 3.5e9
+    speed_mps = 150 / 3.6
+    sample_rate_hz = ofdm.sample_rate_hz(args.scs_hz)
+    single_path = channel.apply_multipath(np.ones(ofdm.N_FFT), [0.5 + 0.5j], [0])
+    doppler_rows = []
+    for angle_deg, ppm in ((0, 5.0), (180, -5.0)):
+        doppler = channel.doppler_hz(speed_mps, carrier_hz, np.deg2rad(angle_deg))
+        oscillator = channel.oscillator_cfo_hz(carrier_hz, ppm)
+        measured = _phase_slope_hz(channel.apply_doppler(single_path, doppler, sample_rate_hz), sample_rate_hz)
+        total = doppler + oscillator
+        measured_total = _phase_slope_hz(channel.apply_cfo(single_path, total, sample_rate_hz), sample_rate_hz)
+        relative_error = abs((measured - doppler) / doppler)
+        doppler_rows.append(dict(
+            angle_deg=angle_deg, oscillator_ppm=ppm, doppler_hz=doppler, oscillator_hz=oscillator,
+            total_hz=total, measured_doppler_hz=measured, measured_total_hz=measured_total,
+            doppler_relative_error=relative_error,
+        ))
+        print(
+            f"{angle_deg:>3} deg | Doppler {doppler:+.6f} Hz | measured {measured:+.6f} Hz "
+            f"| total CFO {measured_total:+.6f} Hz"
+        )
+
+    max_error = max(row["doppler_relative_error"] for row in doppler_rows)
+    c4_passed = max_error < 0.01
+    _write_json(args.output_dir / "g4_channel.json", dict(
+        seed=args.seed, profile=profile, tdl_a=tdl_rows, single_path=doppler_rows,
+        carrier_hz=carrier_hz, speed_mps=speed_mps, single_path_scs_hz=args.scs_hz,
+        single_path_sample_rate_hz=sample_rate_hz, max_doppler_relative_error=max_error,
+        c4_passed=c4_passed,
+    ))
+    if not c4_passed:
+        raise RuntimeError(f"C4 Doppler error {max_error:.3%} did not meet the 1% limit")
+    print(f"C4 passed | maximum relative Doppler error {max_error:.3e}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("ofdm", "awgn"))
-    parser.add_argument("--output-dir", type=Path, default=Path("results/g3"))
+    parser.add_argument("stage", choices=("ofdm", "awgn", "channel"))
+    parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--seed", type=int, default=20261129)
     parser.add_argument("--scs-hz", type=int, choices=ofdm.SCS_VALUES_HZ, default=30_000)
     parser.add_argument("--calibration-trials", type=int, default=20_000)
@@ -211,9 +274,13 @@ def main():
     if not np.all(np.isfinite(args.snr_db)) or len(set(args.snr_db)) != len(args.snr_db):
         parser.error("SNR points must be finite and distinct")
 
+    if args.output_dir is None:
+        args.output_dir = Path("results/g4" if args.stage == "channel" else "results/g3")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if args.stage == "ofdm":
         _write_ofdm_report(args.output_dir, args.seed)
+    elif args.stage == "channel":
+        _write_channel_report(args)
     else:
         _write_awgn_report(args)
     print(f"Evidence written to {args.output_dir}")
